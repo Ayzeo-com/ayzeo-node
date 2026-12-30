@@ -1,0 +1,42 @@
+# Contributing
+
+Thanks for taking the time. For anything larger than a small fix, please open an issue first so we can agree on the direction before you put work into it.
+
+## Getting started
+
+You need Node.js 22.13 or newer.
+
+```sh
+npm install
+npm test
+```
+
+| Command                | What it does                                                                       |
+| ---------------------- | ---------------------------------------------------------------------------------- |
+| `npm test`             | Runs the tests against a small mock server. No network needed.                     |
+| `npm run test:package` | Packs the package, installs it in an empty project, uses it from CommonJS and ESM. |
+| `npm run lint`         | ESLint with type information                                                       |
+| `npm run typecheck`    | TypeScript in strict mode                                                          |
+| `npm run format`       | Formats everything with Prettier                                                   |
+| `npm run build`        | Writes `dist/`                                                                     |
+| `npm run check`        | Everything CI checks, in one go                                                    |
+
+## How the code is laid out
+
+- `src/filter.ts` decides whether a request is reported and builds the event.
+- `src/client.ts` queues, batches and sends.
+- `src/rules.ts` holds the built-in list and reads the one from Ayzeo.
+- `src/express.ts`, `src/http.ts` and `src/next.ts` connect a framework to the client.
+
+## What a change must keep true
+
+1. **The app comes first.** The package runs inside somebody else's site. It must not throw, block, print, or keep the process alive.
+2. **Only what is documented leaves the server.** A new field needs a change on the Ayzeo side first, and a line in the README.
+3. **No runtime dependencies.** `src/` imports nothing but its own files, not even Node.js modules, because the Next.js adapter also runs outside Node.js.
+4. **The key stays secret.** It must never reach the debug hook, a warning or an error text.
+
+Bug fixes come with a test that fails without the fix. `npm run check` has to pass.
+
+## Commits
+
+Short, in the imperative, one topic per commit: "Keep the batch after a 429". Say why in the body when it is not obvious. Add a line to `CHANGELOG.md` when users will notice the change.
