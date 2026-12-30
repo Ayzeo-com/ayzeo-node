@@ -181,4 +181,6 @@ A page that a CDN or another cache answers never reaches your server, so the pac
 
 ## Licence
 
-[MIT](LICENSE)
+[MIT](LICENSE), Copyright (c) 2026 Fyrma Inc.
+
+Ayzeo is a registered trademark of Fyrma Inc. The licence covers the code, not the name.
