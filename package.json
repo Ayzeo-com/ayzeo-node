@@ -1,0 +1,84 @@
+{
+  "name": "@ayzeo/node",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Reports requests from AI agents and search crawlers and visits from AI assistants on a Node.js site to Ayzeo.",
+  "homepage": "https://ayzeo.com",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ayzeo-com/ayzeo-node.git"
+  },
+  "bugs": "https://github.com/Ayzeo-com/ayzeo-node/issues",
+  "license": "MIT",
+  "author": "Ayzeo (https://ayzeo.com)",
+  "engines": {
+    "node": ">=22"
+  },
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./express": {
+      "types": "./dist/express.d.ts",
+      "default": "./dist/express.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "default": "./dist/http.js"
+    },
+    "./next": {
+      "types": "./dist/next.d.ts",
+      "default": "./dist/next.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "typesVersions": {
+    "*": {
+      "express": [
+        "./dist/express.d.ts"
+      ],
+      "http": [
+        "./dist/http.d.ts"
+      ],
+      "next": [
+        "./dist/next.d.ts"
+      ]
+    }
+  },
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "clean": "node -e \"fs.rmSync('dist', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:package": "node scripts/verify-package.mjs",
+    "check": "npm run format:check && npm run lint && npm run typecheck && npm test && npm run test:package",
+    "prepare": "npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/connect": "^3.4.38",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.8",
+    "connect": "^3.7.0",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "express": "^5.3.0",
+    "express4": "npm:express@^4.22.3",
+    "prettier": "^3.10.3",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.79.0",
+    "vitest": "^5.1.2"
+  }
+}
