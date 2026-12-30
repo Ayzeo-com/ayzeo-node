@@ -3,7 +3,7 @@ import { inspect } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
 import { Client, createClient, type AyzeoOptions, type Timing } from '../src/client.js'
 import { CLIENT_NAME, CLIENT_VERSION } from '../src/version.js'
-import { RULES, startMock, status, type Mock } from './mock-server.js'
+import { counted, RULES, startMock, status, type Mock } from './mock-server.js'
 
 const KEY = 'test-key'
 const hit = (url = '/') => ({
@@ -322,6 +322,182 @@ describe('answers', () => {
     await client.flush()
     expect(mock.batches).toHaveLength(1)
     expect(messages()).toContain('Batch sent')
+  })
+})
+
+describe('warnings', () => {
+  const warned = () => warnings.mock.calls.map(([message]) => String(message))
+  const send = async (client: Client, times = 1) => {
+    for (let i = 0; i < times; i++) {
+      client.capture(hit())
+      await client.flush()
+    }
+  }
+  // Time only passes when a test says so.
+  const freeze = () => {
+    let now = performance.now()
+    vi.spyOn(performance, 'now').mockImplementation(() => now)
+    return (minutes: number) => (now += minutes * 60_000)
+  }
+
+  it('says that sending keeps failing, once a day', async () => {
+    const pass = freeze()
+    const client = start({ retryPauseMs: 1 })
+    mock.fallback = status(503)
+    await send(client, 5)
+    pass(4)
+    await send(client)
+    expect(warned()).toEqual([])
+    pass(2)
+    await send(client)
+    expect(warned()).toEqual([
+      `Sending to ${mock.url}/api/ingest/v1/events has failed for 6 minutes (last answer: 503). The events are lost.`,
+    ])
+    pass(23 * 60)
+    await send(client)
+    expect(warned()).toHaveLength(1)
+    pass(60)
+    await send(client)
+    expect(warned()).toHaveLength(2)
+    expect(messages()).toContain(warned()[1])
+  })
+
+  it.each([
+    [200, 'last answer: 200'],
+    [404, 'last answer: 404'],
+    [302, 'last answer: 302'],
+    [undefined, 'no answer'],
+  ])('counts %s as a failure', async (code, text) => {
+    const pass = freeze()
+    const client = start({ retryPauseMs: 1 })
+    mock.fallback = code === undefined ? (response) => response.destroy() : status(code)
+    await send(client, 2)
+    pass(10)
+    expect(warned()).toEqual([])
+    await send(client)
+    expect(warned()).toHaveLength(1)
+    expect(warned()[0]).toContain(text)
+  })
+
+  it('does not warn after a long time with only two failures, or with a success between', async () => {
+    const pass = freeze()
+    const client = start({ retryPauseMs: 1 })
+    for (let i = 0; i < 3; i++) {
+      mock.fallback = status(503)
+      await send(client)
+      pass(60)
+      await send(client)
+      mock.fallback = counted(1, 0)
+      await send(client)
+    }
+    expect(warned()).toEqual([])
+  })
+
+  it('does not take the end of the app for a failure', async () => {
+    const client = start({ retryPauseMs: 1, warnAfterMs: 0 })
+    mock.fallback = status(503)
+    await send(client, 2)
+    mock.fallback = () => undefined
+    client.capture(hit())
+    await client.shutdown(20)
+    expect(mock.batches).toHaveLength(5)
+    expect(warned()).toEqual([])
+  })
+
+  it('says that nothing was counted, without a debug hook', async () => {
+    mock.fallback = (response, received) => {
+      counted(0, received.body.events.length)(response, received)
+    }
+    const client = start({}, { debug: undefined })
+    await send(client, 19)
+    expect(warned()).toEqual([])
+    await send(client, 5)
+    expect(warned()).toHaveLength(1)
+    expect(warned()[0]).toMatch(
+      /received 20 events from this app and counted none.*project.*trust proxy.*clock/,
+    )
+  })
+
+  it('says nothing about uncounted events once one was counted', async () => {
+    mock.replies.push(counted(1, 0))
+    mock.fallback = counted(0, 30)
+    await send(start(), 3)
+    expect(warned()).toEqual([])
+  })
+
+  it.each([
+    [undefined, undefined],
+    ['0', '30'],
+    [0, undefined],
+    [null, 30],
+  ])('ignores an answer with the numbers %j and %j', async (accepted, dropped) => {
+    mock.fallback = counted(accepted, dropped)
+    await send(start(), 3)
+    expect(warned()).toEqual([])
+  })
+
+  it('says that events are lost, once', async () => {
+    const client = start({ flushIntervalMs: 60_000, maxQueue: 2 })
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 5; j++) client.capture(hit())
+      await client.flush()
+    }
+    expect(warned()).toEqual([expect.stringContaining('some are lost')])
+  })
+
+  it('measures the time from the first failure after a success', async () => {
+    const pass = freeze()
+    const client = start({ retryPauseMs: 1 })
+    mock.fallback = status(503)
+    await send(client)
+    mock.fallback = counted(1, 0)
+    await send(client)
+    pass(60)
+    mock.fallback = status(503)
+    await send(client, 5)
+    expect(warned()).toEqual([])
+  })
+
+  it.each([
+    [401, 1],
+    [413, 0],
+    [429, 0],
+  ])('does not take a %i for a failed batch', async (code, other) => {
+    const client = start({ retryPauseMs: 1, warnAfterMs: 0, unauthorizedPauseMs: 0 })
+    mock.fallback = status(503)
+    await send(client, 2)
+    mock.fallback = undefined
+    mock.replies.push(status(code, { 'retry-after': '1' }))
+    client.capture(hit('/a'))
+    client.capture(hit('/b'))
+    await client.flush()
+    // It also ends the row of failures: one more is not the third.
+    mock.fallback = status(503)
+    await until(() => Date.now() >= client['pausedUntil'])
+    client.capture(hit())
+    await client.flush()
+    expect(warned().filter((text) => text.startsWith('Sending'))).toEqual([])
+    expect(warned()).toHaveLength(other)
+  })
+
+  it('repeats a rejected key once a day', async () => {
+    const pass = freeze()
+    const client = start({ unauthorizedPauseMs: 0 })
+    mock.fallback = status(401)
+    await send(client, 3)
+    expect(warned()).toEqual([expect.stringContaining('rejected the ingest key')])
+    pass(25 * 60)
+    await send(client)
+    expect(warned()).toHaveLength(2)
+  })
+
+  it('limits each kind of warning on its own', async () => {
+    const client = start({ flushIntervalMs: 60_000, maxQueue: 1, retryPauseMs: 1, warnAfterMs: 0 })
+    mock.fallback = status(503)
+    client.capture(hit())
+    client.capture(hit())
+    await send(client, 3)
+    expect(warned()).toHaveLength(2)
   })
 })
 

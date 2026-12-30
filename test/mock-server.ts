@@ -24,6 +24,12 @@ export const status =
     response.writeHead(code, headers).end('{}')
   }
 
+export const counted =
+  (accepted: unknown, dropped: unknown): Reply =>
+  (response) => {
+    response.writeHead(202).end(JSON.stringify({ accepted, dropped }))
+  }
+
 /** Ayzeo as contract v1 describes it. `replies` are used up first, then every valid batch gets a 202. */
 export async function startMock(key = 'test-key') {
   const batches: Received[] = []
@@ -32,6 +38,7 @@ export async function startMock(key = 'test-key') {
     url: '',
     batches,
     replies,
+    fallback: undefined as Reply | undefined,
     rulesRequests: [] as IncomingHttpHeaders[],
     strayRequests: [] as (string | undefined)[],
     rules: ((response) => {
@@ -67,7 +74,7 @@ export async function startMock(key = 'test-key') {
         body: JSON.parse(raw.toString('utf8')) as Received['body'],
       }
       batches.push(received)
-      const reply = replies.shift()
+      const reply = replies.shift() ?? mock.fallback
       if (reply) {
         reply(response, received)
       } else if (request.headers.authorization !== `Bearer ${key}`) {

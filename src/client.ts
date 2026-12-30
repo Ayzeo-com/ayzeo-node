@@ -1,4 +1,5 @@
 import { toEvent, type RequestInfo, type TrafficEvent } from './filter.js'
+import { Health, type HealthTiming } from './health.js'
 import { createIgnoreCheck, type IgnoreCheck } from './ignore.js'
 import { BUILT_IN_RULES, parseRules, type Rules } from './rules.js'
 import { CLIENT_NAME, CLIENT_VERSION } from './version.js'
@@ -43,7 +44,7 @@ export interface AyzeoClient extends AyzeoControls {
 }
 
 /** Not part of the public options. Tests use it to run in milliseconds. */
-export interface Timing {
+export interface Timing extends HealthTiming {
   flushIntervalMs: number
   requestTimeoutMs: number
   retryPauseMs: number
@@ -59,6 +60,8 @@ const DEFAULT_TIMING: Timing = {
   unauthorizedPauseMs: 60 * 60_000,
   rulesRetryMs: 5 * 60_000,
   maxQueue: 5_000,
+  warnAfterMs: 5 * 60_000,
+  warnEveryMs: 24 * 60 * 60_000,
 }
 
 const DEFAULT_ENDPOINT = 'https://ayzeo.com'
@@ -145,6 +148,7 @@ export class Client implements AyzeoClient {
   private timer: ReturnType<typeof setTimeout> | undefined
   private pausedUntil = 0
   private keyRejected = false
+  private readonly health: Health
   private closing: Promise<void> | undefined
   /** Set when the time for a last flush is over: no new attempt is started. */
   private expired = false
@@ -156,6 +160,9 @@ export class Client implements AyzeoClient {
     const given = (options as AyzeoOptions | undefined) ?? { key: undefined }
     this.timing = { ...DEFAULT_TIMING, ...timing }
     this.includeStaticAssets = given.includeStaticAssets === true
+    this.health = new Health(this.timing, (message) => {
+      this.warn(message)
+    })
     this.debugHook = typeof given.debug === 'function' ? given.debug : undefined
     if (given.enabled === false) return
 
@@ -171,7 +178,9 @@ export class Client implements AyzeoClient {
     }
     const urls = endpointUrls(given.endpoint ?? DEFAULT_ENDPOINT)
     if (!urls) {
-      this.warn('The endpoint is not a valid http or https address, so nothing is reported.')
+      this.warn(
+        'The endpoint is not a valid http or https address without a path, so nothing is reported.',
+      )
       return
     }
     this.isIgnored = createIgnoreCheck(given.ignorePaths, (positions) => {
@@ -212,7 +221,10 @@ export class Client implements AyzeoClient {
     if (!this.enabled || this.closing) return false
     try {
       if (this.queue.length >= this.timing.maxQueue) {
-        if (!this.queueFull) this.debug('The queue is full, new events are dropped')
+        if (!this.queueFull) {
+          this.debug('The queue is full, new events are dropped')
+          this.health.overflowed()
+        }
         this.queueFull = true
         this.sendSoon()
         return false
@@ -333,17 +345,21 @@ export class Client implements AyzeoClient {
 
       if (!answer || answer.status >= 500) {
         this.debug('Ayzeo could not be reached, the batch is dropped', details)
+        // A send that was cut off by the end of the app says nothing about Ayzeo.
+        if (!this.isExpired()) this.health.failed(this.eventsUrl, answer?.status)
         return
       }
       // Every other answer means that the key was accepted.
       if (answer.status !== 401) this.keyRejected = false
-      if (answer.status >= 200 && answer.status < 300) {
+      // Any other success comes from something that is not Ayzeo, such as a page for every address.
+      if (answer.status === 202) {
         this.maxBatchEvents = Math.min(this.maxBatchEvents * 2, MAX_BATCH_EVENTS)
         this.debug('Batch sent', { ...details, ...answer.counts })
+        this.health.delivered(answer.counts.accepted, answer.counts.dropped)
       } else if (answer.status === 401) {
         this.pausedUntil = Date.now() + this.timing.unauthorizedPauseMs
         this.dropQueue('The ingest key was rejected')
-        if (!this.keyRejected) this.warn('Ayzeo rejected the ingest key. Reporting is paused.')
+        this.health.keyRejected()
         this.keyRejected = true
         return
       } else if (answer.status === 413 && batch.length > 1) {
@@ -355,10 +371,12 @@ export class Client implements AyzeoClient {
         this.pausedUntil = Date.now() + answer.retryAfterMs
         this.queue.unshift(...batch)
         this.queue.length = Math.min(this.queue.length, this.timing.maxQueue)
+        this.health.delayed()
         this.debug('Ayzeo asked to wait', { ...details, waitMs: answer.retryAfterMs })
         return
       } else {
         this.debug('Ayzeo refused the batch, it is dropped', details)
+        this.health.failed(this.eventsUrl, answer.status)
       }
     }
   }
@@ -418,7 +436,9 @@ export class Client implements AyzeoClient {
           retryAfterMs: retryAfterMs(response.headers.get('retry-after')),
           counts: {},
         }
-        if (response.ok && this.debugHook) answer.counts = await readCounts(response)
+        if (response.status === 202 && (this.debugHook || this.health.needsCounts)) {
+          answer.counts = await readCounts(response)
+        }
       },
     )
     return answer
@@ -514,7 +534,7 @@ export class Client implements AyzeoClient {
     }
   }
 
-  /** For mistakes in the setup, which would go unnoticed without a debug hook. */
+  /** For what the owner of the app has to know, and would miss without a debug hook. */
   private warn(message: string): void {
     this.debug(message)
     try {
@@ -525,10 +545,15 @@ export class Client implements AyzeoClient {
   }
 }
 
+interface Counts {
+  accepted?: unknown
+  dropped?: unknown
+}
+
 interface Answer {
   status: number
   retryAfterMs: number
-  counts: Record<string, unknown>
+  counts: Counts
 }
 
 function ignore(): void {
@@ -551,8 +576,8 @@ function endpointUrls(endpoint: string): { events: string; rules: string } | und
   }
 }
 
-/** The body is only for the debug hook: the batch counts as sent, whatever it says. */
-async function readCounts(response: Response): Promise<Record<string, unknown>> {
+/** The body only tells how many events counted: the batch is sent, whatever it says. */
+async function readCounts(response: Response): Promise<Counts> {
   try {
     const body = (await readJson(response)) as Record<string, unknown> | null
     return { accepted: body?.['accepted'], dropped: body?.['dropped'] }

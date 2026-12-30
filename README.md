@@ -19,7 +19,7 @@ Your server decides which requests match. All others never leave it.
 Until the package is on npm, install the archive you received:
 
 ```sh
-npm install ./ayzeo-node-0.1.1.tgz
+npm install ./ayzeo-node-0.1.2.tgz
 ```
 
 ## Express
@@ -136,7 +136,9 @@ The package installs no signal handlers. Without the call above, events that are
 | `trustProxy`          | `false`             | Connect and plain Node.js only: read the host from `X-Forwarded-Host`.                                                                      |
 | `debug`               | none                | `(message, details) => ...`, called with what the package does.                                                                             |
 
-To see what happens during setup:
+## Check that it works
+
+During setup, print what the package does:
 
 ```js
 ayzeoExpress({ key: process.env.AYZEO_INGEST_KEY, debug: console.log })
@@ -148,7 +150,22 @@ Then send a request that looks like an AI agent, and wait up to 10 seconds for `
 curl -A "GPTBot/1.0" http://localhost:3000/
 ```
 
-`accepted` is the number of events Ayzeo counted. An event is only counted when its host belongs to your project, so requests to `localhost` show up as `dropped`.
+The line shows how many events Ayzeo counted (`accepted`) and how many it did not (`dropped`). An event is only counted when its host belongs to your project, so a request to `localhost` is dropped.
+
+In production you can pass `debug` to your logger. After you deploy, run the same command against your public address: `accepted` is now 1. Ayzeo counts this test as a visit by GPTBot.
+
+With or without `debug`, the package prints a Node.js warning with the name `AyzeoWarning` when something needs your attention:
+
+| When                                                               | What to check                                                                                                                                                         |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The key is missing, or the key or the endpoint is not valid        | The options you pass                                                                                                                                                  |
+| Ayzeo rejected the key                                             | The key. The package pauses for an hour and then tries again.                                                                                                         |
+| Sending has failed for at least 5 minutes, three batches in a row  | Whether your server can reach the endpoint, and whether the endpoint is right                                                                                         |
+| Ayzeo received at least 20 events since the start and counted none | Whether the site belongs to the project of the key. Behind a proxy, whether `trust proxy` (Express) or `trustProxy` is set. Whether the clock of the server is right. |
+| Events are lost because more come in than Ayzeo accepts            | How many requests your site gets from bots                                                                                                                            |
+| `ignorePaths` has an entry that cannot work                        | The entry with the number in the warning                                                                                                                              |
+
+A warning about sending is repeated once a day at most, by each process. In a Next.js `middleware.ts` there are no such warnings, so use `debug` there.
 
 ## APIs and other machine endpoints
 
@@ -195,7 +212,7 @@ If your site puts something private into a path, such as a reset token, and an A
 - At most 5,000 events wait in memory. When Ayzeo cannot be reached, a batch is tried twice and then dropped.
 - It does not throw into your app, and its timers do not keep the process alive. A request to Ayzeo that is under way can delay the end of a process by up to 30 seconds when your network blocks it. `process.exit()` after `shutdown()` avoids that, and so does `enabled: false` in tests.
 - The list of bots and assistants comes with the package. It is refreshed from Ayzeo about once an hour, and the package works without that.
-- It prints nothing, except a Node.js warning when the key or the endpoint is missing, not valid or rejected, or when `ignorePaths` has an entry that cannot work. In a Next.js `middleware.ts` there is no such warning, so use `debug` during setup.
+- It prints nothing, except a Node.js warning when something [needs your attention](#check-that-it-works).
 
 A page that a CDN or another cache answers never reaches your server, so the package cannot see that request.
 
