@@ -19,7 +19,7 @@ Your server decides which requests match. All others never leave it.
 Until the package is on npm, install the archive you received:
 
 ```sh
-npm install ./ayzeo-node-0.1.0.tgz
+npm install ./ayzeo-node-0.1.1.tgz
 ```
 
 ## Express
@@ -56,7 +56,8 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
 }
 
 export const config = {
-  matcher: '/((?!_next/static|_next/image).*)',
+  // The first entry is the home page, which the second one misses with a basePath or i18n.
+  matcher: ['/', '/((?!_next/static|_next/image).*)'],
 }
 ```
 
@@ -131,6 +132,7 @@ The package installs no signal handlers. Without the call above, events that are
 | `enabled`             | `true`              | `false` switches the package off.                                                                                                           |
 | `endpoint`            | `https://ayzeo.com` | Where to send to, for example a test server. Without a path.                                                                                |
 | `includeStaticAssets` | `false`             | Also report requests for script, style, image and font files, told by the file extension. A page at `/guides/node.js` counts as a file too. |
+| `ignorePaths`         | none                | Paths that are never reported, see [below](#apis-and-other-machine-endpoints).                                                              |
 | `trustProxy`          | `false`             | Connect and plain Node.js only: read the host from `X-Forwarded-Host`.                                                                      |
 | `debug`               | none                | `(message, details) => ...`, called with what the package does.                                                                             |
 
@@ -147,6 +149,24 @@ curl -A "GPTBot/1.0" http://localhost:3000/
 ```
 
 `accepted` is the number of events Ayzeo counted. An event is only counted when its host belongs to your project, so requests to `localhost` show up as `dropped`.
+
+## APIs and other machine endpoints
+
+If your site answers an API or an MCP server on the same host, assistants call those addresses too. Such a call looks like an assistant that opened a page for a user, so it is counted as one. Leave these paths out:
+
+```js
+ayzeoExpress({
+  key: process.env.AYZEO_INGEST_KEY,
+  ignorePaths: ['/api', '/mcp', /^\/\.well-known\/oauth-/],
+})
+```
+
+- A string covers the path and everything below it, in upper and lower case. `/api` covers `/api/users`, but not `/api-docs`.
+- A regular expression is tested against the path without the query string, on every request. Start it with `^` and use `.*` or `.+` at most once: a pattern such as `/\/.+\/.+\/edit$/` can take seconds on a very long path and block your site.
+- Always write the full path, also when you mount the middleware below a prefix. In Next.js that includes the `basePath`, and the locale for every language except the default one: `/docs/api`, `/de/private`.
+- An entry that cannot work, such as `/`, `api`, `/api/*` or `/api/:id`, is left out with a warning.
+
+Requests to these paths are never sent, whoever makes them.
 
 ## What is sent
 
@@ -167,7 +187,7 @@ Long values are cut: the path at 1,024 characters, `userAgent` at 512, the utm v
 
 Never sent: IP addresses, cookies, the rest of the query string, request or response bodies, other headers.
 
-If your site puts something private into a path, such as a reset token, and an AI agent opens that address, the path is part of the report.
+If your site puts something private into a path, such as a reset token, and an AI agent opens that address, the path is part of the report. Use `ignorePaths` to leave such addresses out.
 
 ## What it does to your app
 
@@ -175,7 +195,7 @@ If your site puts something private into a path, such as a reset token, and an A
 - At most 5,000 events wait in memory. When Ayzeo cannot be reached, a batch is tried twice and then dropped.
 - It does not throw into your app, and its timers do not keep the process alive. A request to Ayzeo that is under way can delay the end of a process by up to 30 seconds when your network blocks it. `process.exit()` after `shutdown()` avoids that, and so does `enabled: false` in tests.
 - The list of bots and assistants comes with the package. It is refreshed from Ayzeo about once an hour, and the package works without that.
-- It prints nothing, except one Node.js warning when the key or the endpoint is missing, not valid or rejected. In a Next.js `middleware.ts` there is no such warning, so use `debug` during setup.
+- It prints nothing, except a Node.js warning when the key or the endpoint is missing, not valid or rejected, or when `ignorePaths` has an entry that cannot work. In a Next.js `middleware.ts` there is no such warning, so use `debug` during setup.
 
 A page that a CDN or another cache answers never reaches your server, so the package cannot see that request.
 

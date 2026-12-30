@@ -90,6 +90,66 @@ describe.each([
   })
 })
 
+// What the option covers does not depend on where the adapter sits or on what later code does.
+describe('ignorePaths', () => {
+  const ignoring = () => ({ ...options(), ignorePaths: ['/shop/api'] })
+  const paths = ['/shop/api/x?a=1', '/shop/API', '/shop/api-docs', '/shop/a']
+  const expected = ['/shop/api-docs', '/shop/a']
+  const reported = () => mock.events().map((event) => event['path'])
+
+  it.each([
+    ['Express 5', express],
+    ['Express 4', express4 as unknown as typeof express],
+  ])('in a sub-app of %s', async (_name, framework) => {
+    const ayzeo = ayzeoExpress(ignoring())
+    const app = framework()
+    const shop = framework()
+    app.use((incoming, _response, next) => {
+      incoming.url = incoming.url.replace('/shop/a', '/shop/z')
+      next()
+    })
+    shop.use(ayzeo)
+    app.use('/shop', shop)
+    const port = await listen(app)
+    for (const path of paths) await get(port, path)
+    await ayzeo.shutdown()
+    expect(reported()).toEqual(expected)
+  })
+
+  it('in Connect', async () => {
+    const ayzeo = ayzeoExpress(ignoring())
+    const app = connect()
+    app.use('/shop', ayzeo)
+    const port = await listen(app)
+    for (const path of paths) await get(port, path)
+    await ayzeo.shutdown()
+    expect(reported()).toEqual(expected)
+  })
+
+  it('in node:http', async () => {
+    const ayzeo = ayzeoHttp(ignoring())
+    const port = await listen((incoming, response) => {
+      ayzeo(incoming, response)
+      response.end()
+    })
+    for (const path of paths) await get(port, path)
+    await ayzeo.shutdown()
+    expect(reported()).toEqual(expected)
+  })
+
+  it('in Next.js', async () => {
+    const ayzeo = ayzeoNext(ignoring())
+    const headers = { 'user-agent': 'GPTBot', host: 'site.test' }
+    for (const path of paths) {
+      ayzeo(new Request(`http://localhost:3000${path}`, { headers }), {
+        waitUntil: () => undefined,
+      })
+    }
+    await ayzeo.shutdown()
+    expect(reported()).toEqual(expected)
+  })
+})
+
 describe('Connect', () => {
   it.each([
     [true, 'shop.test'],

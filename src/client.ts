@@ -1,4 +1,5 @@
 import { toEvent, type RequestInfo, type TrafficEvent } from './filter.js'
+import { createIgnoreCheck, type IgnoreCheck } from './ignore.js'
 import { BUILT_IN_RULES, parseRules, type Rules } from './rules.js'
 import { CLIENT_NAME, CLIENT_VERSION } from './version.js'
 
@@ -11,6 +12,12 @@ export interface AyzeoOptions {
   enabled?: boolean | undefined
   /** Also report requests for script, style, image and font files. Default: `false`. */
   includeStaticAssets?: boolean | undefined
+  /**
+   * Paths that are never reported, such as an API on the same host. A string covers the path and
+   * everything below it, without regard to case: `/api` covers `/api/users`, not `/api-docs`. A
+   * regular expression is tested against the path without the query string. Default: none.
+   */
+  ignorePaths?: readonly (string | RegExp)[] | undefined
   /** Called with what the package does, for example to pass it to your logger. Never receives the key. */
   debug?: ((message: string, details?: Record<string, unknown>) => unknown) | undefined
 }
@@ -123,6 +130,7 @@ export class Client implements AyzeoClient {
   private readonly rulesUrl: string = ''
   private readonly enabled: boolean = false
   private readonly includeStaticAssets: boolean
+  private readonly isIgnored: IgnoreCheck = () => false
   private readonly debugHook: AyzeoOptions['debug']
   private readonly timing: Timing
 
@@ -166,6 +174,14 @@ export class Client implements AyzeoClient {
       this.warn('The endpoint is not a valid http or https address, so nothing is reported.')
       return
     }
+    this.isIgnored = createIgnoreCheck(given.ignorePaths, (positions) => {
+      const more = positions.length > 10 ? ` and ${positions.length - 10} more` : ''
+      const listed = positions.slice(0, 10).join(', ') + more
+      this.warn(
+        `ignorePaths has entries that cannot be used and are left out (number ${listed}). ` +
+          'An entry is a path such as "/api" or a regular expression.',
+      )
+    })
     this.#key = key
     this.eventsUrl = urls.events
     this.rulesUrl = urls.rules
@@ -184,7 +200,7 @@ export class Client implements AyzeoClient {
       const now = Date.now()
       if (now >= this.rulesRefreshAt && !this.refreshing) this.refreshRules()
       if (this.keyRejected && now < this.pausedUntil) return undefined
-      return toEvent(request, this.rules, this.includeStaticAssets)
+      return toEvent(request, this.rules, this.includeStaticAssets, this.isIgnored)
     } catch (error) {
       this.debug('A request could not be read', describe(error))
       return undefined

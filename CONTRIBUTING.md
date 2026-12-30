@@ -24,6 +24,7 @@ npm test
 ## How the code is laid out
 
 - `src/filter.ts` decides whether a request is reported and builds the event.
+- `src/ignore.ts` reads the `ignorePaths` option.
 - `src/client.ts` queues, batches and sends.
 - `src/rules.ts` holds the built-in list and reads the one from Ayzeo.
 - `src/express.ts`, `src/http.ts` and `src/next.ts` connect a framework to the client.

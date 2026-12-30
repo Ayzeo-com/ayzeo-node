@@ -1,3 +1,4 @@
+import type { IgnoreCheck } from './ignore.js'
 import type { Rules } from './rules.js'
 
 /** The parts of a request the package looks at. Values are taken as the framework gives them. */
@@ -44,11 +45,13 @@ export function toEvent(
   request: RequestInfo,
   rules: Rules,
   includeStaticAssets: boolean,
+  isIgnored: IgnoreCheck = () => false,
 ): TrafficEvent | undefined {
-  const userAgent = request.userAgent ?? ''
   const { path, query } = splitUrl(request.url)
+  if (isIgnored(path)) return undefined
   if (!includeStaticAssets && (STATIC_FILE.test(path) || NEXT_ASSET.test(path))) return undefined
 
+  const userAgent = request.userAgent ?? ''
   const utm = readUtm(query)
   const referrerHost = hostOfReferrer(request.referrer)
   const lowerUserAgent = userAgent.toLowerCase()
