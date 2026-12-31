@@ -12,15 +12,15 @@ Your server decides which requests match. All others never leave it.
 - No dependencies
 - Node.js 22 or newer. Older versions no longer get security updates from the Node.js project, and the package is not tested on them.
 
-> This package is in testing and not on npm yet. You need an ingest key for your Ayzeo project.
-
 ## Install
 
-Until the package is on npm, install the archive you received:
-
 ```sh
-npm install ./ayzeo-node-0.1.2.tgz
+npm install @ayzeo/node
 ```
+
+You also need an ingest key. In [Ayzeo](https://ayzeo.com), open your project, then Project Settings and the tab Access. Under "Server connection for AI Bot Traffic", enter a name and select Create Key. You have to be an owner or admin of the project, and a free account is enough.
+
+The key is shown only once. Store it in an environment variable, here `AYZEO_INGEST_KEY`. It can only send reports and cannot read any data.
 
 ## Express
 
@@ -152,7 +152,7 @@ curl -A "GPTBot/1.0" http://localhost:3000/
 
 The line shows how many events Ayzeo counted (`accepted`) and how many it did not (`dropped`). An event is only counted when its host belongs to your project, so a request to `localhost` is dropped.
 
-In production you can pass `debug` to your logger. After you deploy, run the same command against your public address: `accepted` is now 1. Ayzeo counts this test as a visit by GPTBot.
+In production you can pass `debug` to your logger. After you deploy, run the same command against your public address: `accepted` is now 1. Ayzeo counts this test as a request by GPTBot, and it appears under AI Bot Traffic in your project. That page shows bots only, not the visits from AI assistants.
 
 With or without `debug`, the package prints a Node.js warning with the name `AyzeoWarning` when something needs your attention:
 
@@ -203,6 +203,8 @@ For each reported request:
 Long values are cut: the path at 1,024 characters, `userAgent` at 512, the utm values at 100. Each batch also names this package and its version.
 
 Never sent: IP addresses, cookies, the rest of the query string, request or response bodies, other headers.
+
+Ayzeo counts these requests for your project and also uses the counted data in aggregated form for research on AI crawlers and AI traffic. See the [privacy policy](https://ayzeo.com/privacy).
 
 If your site puts something private into a path, such as a reset token, and an AI agent opens that address, the path is part of the report. Use `ignorePaths` to leave such addresses out.
 
