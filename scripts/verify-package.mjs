@@ -105,7 +105,7 @@ export { all, done }
   if (hosts.join() !== 'cjs.test 200,esm.test 200') throw new Error(`Received: ${hosts.join()}`)
   console.log(`${packed.filename} works from CommonJS, ES modules and TypeScript.`)
 } catch (error) {
-  console.error(error.stdout || '', error.stderr || '', error)
+  console.error('The check failed.', error.stdout || '', error.stderr || '', error)
   process.exitCode = 1
 } finally {
   server.close()

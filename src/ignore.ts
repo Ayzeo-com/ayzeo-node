@@ -52,7 +52,10 @@ function toList(option: unknown): unknown[] {
  * what never matches because it is meant as something else: `/api/*`, `/api/:id`, `/api,/mcp`.
  */
 function toPrefix(entry: string): string {
-  const path = entry.trim().replace(/\/+$/, '')
+  const trimmed = entry.trim()
+  let end = trimmed.length
+  while (trimmed[end - 1] === '/') end -= 1
+  const path = trimmed.slice(0, end)
   if (!path.startsWith('/') || /[*?#]|\/:|,\s*\//.test(path)) throw new TypeError('Not a path')
   // A request carries these characters encoded, and `ü` and `Ü` differ there.
   return path.replace(/[^\x21-\x7e]+/g, encodeURIComponent).toLowerCase()

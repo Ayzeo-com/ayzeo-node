@@ -115,6 +115,12 @@ describe('the option', () => {
     expect(createIgnoreCheck(/x$/, refuse)('/api/x')).toBe(true)
   })
 
+  it('reads an entry with very many slashes at once', () => {
+    const before = performance.now()
+    expect(createIgnoreCheck([`/a${'/'.repeat(100_000)}x`], refuse)('/a')).toBe(false)
+    expect(performance.now() - before).toBeLessThan(1000)
+  })
+
   it('survives values that cannot even be read', () => {
     const fail = (): never => {
       throw new Error('no')
