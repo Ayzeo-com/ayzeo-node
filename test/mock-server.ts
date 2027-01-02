@@ -4,7 +4,11 @@ import type { AddressInfo } from 'node:net'
 export interface Received {
   headers: IncomingHttpHeaders
   bytes: number
-  body: { client: { name: string; version: string }; events: Record<string, unknown>[] }
+  body: {
+    client: { name: string; version: string }
+    batchId?: string
+    events: Record<string, unknown>[]
+  }
 }
 
 type Reply = (response: ServerResponse, received: Received) => void

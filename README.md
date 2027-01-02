@@ -200,7 +200,7 @@ For each reported request:
 | `referrerHost`           | `chatgpt.com`, only the host           |
 | `utmSource`, `utmMedium` | these two values from the query string |
 
-Long values are cut: the path at 1,024 characters, `userAgent` at 512, the utm values at 100. Each batch also names this package and its version.
+Long values are cut: the path at 1,024 characters, `userAgent` at 512, the utm values at 100. Each batch also names this package and its version, and carries a random id. The id belongs to the batch and not to a visitor: it stays the same when a batch is sent again, so that Ayzeo can recognise the repeat.
 
 Never sent: IP addresses, cookies, the rest of the query string, request or response bodies, other headers.
 

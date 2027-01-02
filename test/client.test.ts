@@ -325,6 +325,126 @@ describe('answers', () => {
   })
 })
 
+describe('batch id', () => {
+  const ids = () => mock.batches.map((batch) => batch.body.batchId)
+  const paths = (index: number) => mock.batches[index]?.body.events.map((event) => event['path'])
+
+  it('is a new random id for every batch', async () => {
+    const client = start()
+    for (let i = 0; i < 3; i++) {
+      client.capture(hit())
+      await client.flush()
+    }
+    expect(new Set(ids()).size).toBe(3)
+    for (const id of ids()) expect(id).toMatch(/^[A-Za-z0-9_-]{16,64}$/)
+  })
+
+  it.each([
+    ['a 5xx', status(503)],
+    ['a lost answer', (response) => response.destroy()],
+  ])('stays the same on the retry after %s', async (_name, reply) => {
+    mock.replies.push(reply)
+    const client = start()
+    client.capture(hit())
+    await client.flush()
+    expect(ids()).toHaveLength(2)
+    expect(ids()[1]).toBe(ids()[0])
+    expect(mock.batches[1]?.body).toEqual(mock.batches[0]?.body)
+  })
+
+  it('belongs to the same events when a lost answer is followed by a 429', async () => {
+    mock.replies.push((response) => response.destroy(), status(429, { 'retry-after': '1' }))
+    const client = start()
+    client.capture(hit('/1'))
+    client.capture(hit('/2'))
+    await client.flush()
+    // Comes in during the pause and must not slip into the batch that may have arrived.
+    client.capture(hit('/3'))
+    await until(() => mock.batches.length === 4)
+    expect([0, 1, 2, 3].map(paths)).toEqual([['/1', '/2'], ['/1', '/2'], ['/1', '/2'], ['/3']])
+    expect(new Set(ids().slice(0, 3)).size).toBe(1)
+    expect(ids()[3]).not.toBe(ids()[0])
+  })
+
+  it('does not cover events that arrived while the batch was on its way', async () => {
+    mock.replies.push((response, received) => {
+      client.capture(hit('/2'))
+      status(429, { 'retry-after': '1' })(response, received)
+    })
+    const client = start()
+    client.capture(hit('/1'))
+    await client.flush()
+    await until(() => mock.batches.length === 3)
+    expect([0, 1, 2].map(paths)).toEqual([['/1'], ['/1'], ['/2']])
+    expect(ids()[1]).toBe(ids()[0])
+    expect(ids()[2]).not.toBe(ids()[0])
+  })
+
+  it('is forgotten when the waiting batch is dropped at the end of the process', async () => {
+    mock.replies.push(status(429, { 'retry-after': '1' }))
+    const client = start()
+    client.capture(hit('/1'))
+    await client.flush()
+    client.finishBeforeExit()
+    await until(() => messages().includes('Not sent in time'))
+    client.capture(hit('/2'))
+    client.capture(hit('/3'))
+    await until(() => mock.batches.length === 2)
+    expect(paths(1)).toEqual(['/2', '/3'])
+    expect(ids()[1]).not.toBe(ids()[0])
+  })
+
+  it('is new for each part of a batch that was too large', async () => {
+    mock.replies.push(status(413))
+    const client = start({ flushIntervalMs: 60_000 })
+    for (let i = 0; i < 4; i++) client.capture(hit(`/${i}`))
+    await client.flush()
+    expect(mock.batches.map((batch) => batch.body.events.length)).toEqual([4, 2, 2])
+    expect(new Set(ids()).size).toBe(3)
+  })
+
+  it('is forgotten with the batch when the key is rejected', async () => {
+    mock.replies.push(status(429, { 'retry-after': '1' }), status(401))
+    const client = start({ unauthorizedPauseMs: 10 })
+    client.capture(hit('/1'))
+    client.capture(hit('/2'))
+    await client.flush()
+    await until(() => mock.batches.length === 2)
+    // Waits for the answer as well.
+    await client.flush()
+    await until(() => client.capture(hit('/3')))
+    client.capture(hit('/4'))
+    client.capture(hit('/5'))
+    await client.flush()
+    expect(mock.batches.slice(2).flatMap((_, index) => paths(index + 2))).toEqual([
+      '/3',
+      '/4',
+      '/5',
+    ])
+    expect(ids()[2]).not.toBe(ids()[0])
+  })
+
+  it('never reaches the debug hook', async () => {
+    mock.replies.push(status(503), status(429, { 'retry-after': '1' }))
+    const client = start()
+    client.capture(hit())
+    await client.shutdown()
+    expect(ids()[0]).toBeDefined()
+    expect(JSON.stringify(log)).not.toContain(ids()[0])
+  })
+
+  it('is left out where the runtime cannot make one', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockImplementation(() => {
+      throw new Error('not supported')
+    })
+    const client = start()
+    client.capture(hit())
+    await client.flush()
+    expect(mock.events()).toHaveLength(1)
+    expect(mock.batches[0]?.body).not.toHaveProperty('batchId')
+  })
+})
+
 describe('warnings', () => {
   const warned = () => warnings.mock.calls.map(([message]) => String(message))
   const send = async (client: Client, times = 1) => {

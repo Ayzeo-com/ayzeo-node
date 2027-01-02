@@ -89,6 +89,15 @@ interface QueuedEvent {
   bytes: number
 }
 
+/**
+ * Events that are sent together. The id is the same on every try, so that Ayzeo can tell a repeat
+ * from new events when the answer to an earlier try got lost. Other events always get another id.
+ */
+interface Batch {
+  id: string | undefined
+  events: QueuedEvent[]
+}
+
 interface Timer {
   unref?: () => void
 }
@@ -142,6 +151,8 @@ export class Client implements AyzeoClient {
   private refreshing: Promise<void> | undefined
 
   private queue: QueuedEvent[] = []
+  /** Set when a batch went back to the front of the queue and has to be sent again unchanged. */
+  private returned: { id: string | undefined; count: number } | undefined
   private queueFull = false
   private maxBatchEvents = MAX_BATCH_EVENTS
   private sending: Promise<void> | undefined
@@ -339,9 +350,9 @@ export class Client implements AyzeoClient {
     let remaining = this.queue.length
     while (remaining > 0 && !this.expired) {
       const batch = this.takeBatch(remaining)
-      remaining -= batch.length
+      remaining -= batch.events.length
       const answer = await this.sendBatch(batch)
-      const details = { events: batch.length, status: answer?.status }
+      const details = { events: batch.events.length, status: answer?.status }
 
       if (!answer || answer.status >= 500) {
         this.debug('Ayzeo could not be reached, the batch is dropped', details)
@@ -362,14 +373,16 @@ export class Client implements AyzeoClient {
         this.health.keyRejected()
         this.keyRejected = true
         return
-      } else if (answer.status === 413 && batch.length > 1) {
-        this.maxBatchEvents = Math.max(1, Math.floor(batch.length / 2))
-        this.queue.unshift(...batch)
-        remaining += batch.length
+      } else if (answer.status === 413 && batch.events.length > 1) {
+        this.maxBatchEvents = Math.max(1, Math.floor(batch.events.length / 2))
+        this.queue.unshift(...batch.events)
+        remaining += batch.events.length
         this.debug('The batch was too large, sending smaller ones', details)
       } else if (answer.status === 429) {
         this.pausedUntil = Date.now() + answer.retryAfterMs
-        this.queue.unshift(...batch)
+        // Kept as it is: an earlier try may have arrived although its answer did not.
+        this.queue.unshift(...batch.events)
+        this.returned = { id: batch.id, count: batch.events.length }
         this.queue.length = Math.min(this.queue.length, this.timing.maxQueue)
         this.health.delayed()
         this.debug('Ayzeo asked to wait', { ...details, waitMs: answer.retryAfterMs })
@@ -381,7 +394,13 @@ export class Client implements AyzeoClient {
     }
   }
 
-  private takeBatch(limit: number): QueuedEvent[] {
+  private takeBatch(limit: number): Batch {
+    this.queueFull = false
+    const returned = this.returned
+    if (returned) {
+      this.returned = undefined
+      return { id: returned.id, events: this.queue.splice(0, returned.count) }
+    }
     const most = Math.min(limit, this.maxBatchEvents)
     let count = 0
     let bytes = 0
@@ -390,19 +409,20 @@ export class Client implements AyzeoClient {
       bytes += event.bytes + 1
       count += 1
     }
-    this.queueFull = false
-    return this.queue.splice(0, count)
+    return { id: createBatchId(), events: this.queue.splice(0, count) }
   }
 
   private dropQueue(reason: string): void {
     if (this.queue.length > 0) this.debug(reason, { droppedEvents: this.queue.length })
     this.queue = []
+    this.returned = undefined
   }
 
   /** One try, and one more after a pause when Ayzeo did not answer or had an error. */
-  private async sendBatch(batch: QueuedEvent[]): Promise<Answer | undefined> {
-    const client = JSON.stringify({ name: CLIENT_NAME, version: CLIENT_VERSION })
-    const body = `{"client":${client},"events":[${batch.map((event) => event.json).join(',')}]}`
+  private async sendBatch(batch: Batch): Promise<Answer | undefined> {
+    const client = { name: CLIENT_NAME, version: CLIENT_VERSION }
+    const head = JSON.stringify({ client, batchId: batch.id }).slice(0, -1)
+    const body = `${head},"events":[${batch.events.map((event) => event.json).join(',')}]}`
     const first = await this.post(body)
     if (first && first.status < 500) return first
     if (this.expired) return first
@@ -554,6 +574,15 @@ interface Answer {
   status: number
   retryAfterMs: number
   counts: Counts
+}
+
+/** Undefined where the runtime has no random ids, such as in some test environments. */
+function createBatchId(): string | undefined {
+  try {
+    return crypto.randomUUID()
+  } catch {
+    return undefined
+  }
 }
 
 function ignore(): void {

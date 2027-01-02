@@ -1,6 +1,6 @@
 {
   "name": "@ayzeo/node",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Reports requests from AI agents and search crawlers and visits from AI assistants on a Node.js site to Ayzeo.",
   "homepage": "https://ayzeo.com",
   "repository": {

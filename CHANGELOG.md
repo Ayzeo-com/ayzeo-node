@@ -2,6 +2,11 @@
 
 All notable changes to this package are listed here. Versions follow [semantic versioning](https://semver.org).
 
+## 0.1.4
+
+- Each batch carries a random id, the same on every try. Ayzeo can use it to count a batch only once when it arrived but the answer got lost.
+- An `ignorePaths` entry with very many slashes is read without delay.
+
 ## 0.1.3
 
 - First version on npm. Earlier versions were only used by Ayzeo itself.
